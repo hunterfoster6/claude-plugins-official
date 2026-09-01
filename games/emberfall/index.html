@@ -31,7 +31,6 @@ body{margin:0;background:var(--void);color:var(--bone);font-family:var(--body);
 .bar{display:flex;gap:2px;flex:1;height:11px}
 .seg{flex:1;background:#1A2230;border:1px solid rgba(0,0,0,.5)}
 #hpBar .seg.on{background:var(--blood)}
-#fdBar .seg.on{background:var(--wheat)}
 #frBar .seg.on{background:var(--ember)}
 #frBar.dying .seg.on{animation:pulse .7s steps(2,end) infinite}
 @keyframes pulse{50%{background:var(--ember-deep)}}
@@ -142,7 +141,6 @@ h1{font-family:var(--hud);font-weight:400;font-size:clamp(34px,13vw,68px);margin
 <div id="hud">
   <div id="vitals">
     <div class="stat"><span class="tag">HP</span><div class="bar" id="hpBar"></div></div>
-    <div class="stat"><span class="tag">FED</span><div class="bar" id="fdBar"></div></div>
     <div class="stat"><span class="tag">FIRE</span><div class="bar" id="frBar"></div></div>
   </div>
   <div id="clock"><div id="nightNum">0<small>NIGHTS SURVIVED</small></div><div id="phase"><b>DAWN</b></div></div>
@@ -170,13 +168,13 @@ h1{font-family:var(--hud);font-weight:400;font-size:clamp(34px,13vw,68px);margin
 <div class="screen" id="title">
   <div class="mark">A VOXEL SURVIVAL RUN</div>
   <h1>EMBERFALL</h1>
-  <p class="sub">Ninety-nine nights in a blocky wilderness. The fire is the only thing between you and what walks in the dark.</p>
+  <p class="sub">Ninety-nine nights in a blocky wilderness. The fire is the only thing between you and the cold.</p>
   <div class="rules">
     <div class="rule"><i>1</i><span>Chop trees and mine stone by day. Wood is fuel, and fuel is time.</span></div>
-    <div class="rule"><i>2</i><span>Feed the campfire before dusk. If it goes out, the cold and the husks find you.</span></div>
-    <div class="rule"><i>3</i><span>Build walls, plant torches, eat apples. Then do it again tomorrow.</span></div>
+    <div class="rule"><i>2</i><span>Feed the campfire before dusk. Let it burn out after dark and the cold takes you.</span></div>
+    <div class="rule"><i>3</i><span>Plant torches, stack walls, roof the fire before the rain finds it. Then do it again tomorrow.</span></div>
   </div>
-  <div class="ctrls">Left thumb moves &nbsp;·&nbsp; right thumb looks &nbsp;·&nbsp; hold MINE to break blocks and swing at husks</div>
+  <div class="ctrls">Left thumb moves &nbsp;·&nbsp; right thumb looks &nbsp;·&nbsp; hold MINE to break blocks</div>
   <button class="cta" id="start">TAP TO BEGIN</button>
   <div class="meta" id="best"></div>
 </div>
@@ -389,7 +387,7 @@ function meshDirty(budget){
 /* ============================ player + state ============================ */
 const PW=0.62, PH=1.74, EYE=1.6, G=-26;
 const P={x:WX/2+3,y:20,z:WZ/2+3,vx:0,vy:0,vz:0,yaw:0,pitch:0,ground:false,inWater:false};
-const S={hp:100,food:100,fuel:100,night:0,phase:"DAWN",t:0,alive:false,hurtCd:0,swingCd:0,bob:0};
+const S={hp:100,fuel:100,night:0,survived:0,phase:"DAWN",t:0,alive:false,hurtCd:0,bob:0};
 const INV={6:0,8:0,3:0,2:0,9:0,99:0}; // 99 = apples
 const SLOTS=[6,8,3,2,9,99];
 const SLOTNAME={6:"WOOD",8:"PLANK",3:"STONE",2:"DIRT",9:"TORCH",99:"APPLE"};
@@ -466,57 +464,8 @@ function raycast(maxD){
   return {hit:false,dist:maxD,dir};
 }
 
-/* ============================ mobs ============================ */
-const mobs=[];
-const mobGeoBody=new THREE.BoxGeometry(0.72,1.0,0.5);
-const mobGeoHead=new THREE.BoxGeometry(0.58,0.55,0.55);
-const mobGeoEye=new THREE.BoxGeometry(0.14,0.12,0.04);
-const matMob=new THREE.MeshLambertMaterial({color:0x2B3A2E});
-const matMobHead=new THREE.MeshLambertMaterial({color:0x35473A});
-const matEye=new THREE.MeshBasicMaterial({color:0xFF7A29,fog:false});
-function spawnMob(){
-  const a=Math.random()*Math.PI*2, r=17+Math.random()*13;
-  const x=Math.round(P.x+Math.cos(a)*r), z=Math.round(P.z+Math.sin(a)*r);
-  if(x<2||z<2||x>WX-3||z>WZ-3) return;
-  const y=groundY(x,z);
-  if(y<=SEA+1) return;
-  if(Math.hypot(x-FIRE.x,z-FIRE.z)<fireRadius()+2) return;
-  const g=new THREE.Group();
-  const body=new THREE.Mesh(mobGeoBody,matMob); body.position.y=0.5;
-  const head=new THREE.Mesh(mobGeoHead,matMobHead); head.position.y=1.28;
-  const e1=new THREE.Mesh(mobGeoEye,matEye); e1.position.set(-0.14,1.34,-0.29);
-  const e2=new THREE.Mesh(mobGeoEye,matEye); e2.position.set(0.14,1.34,-0.29);
-  g.add(body,head,e1,e2); scene.add(g);
-  mobs.push({x,y,z,vx:0,vy:0,vz:0,ground:false,hp:100,mesh:g,step:Math.random()*6,hitCd:0});
-}
-function killMob(i){ const m=mobs[i]; scene.remove(m.mesh); mobs.splice(i,1); }
+/* ---- campfire reach: lights the ground and warms whoever stands in it ---- */
 function fireRadius(){ return S.fuel>0 ? 2.6+(S.fuel/100)*9 : 0; }
-
-function updateMobs(dt){
-  const day=lightFrac();
-  for(let i=mobs.length-1;i>=0;i--){
-    const m=mobs[i];
-    // burn away in daylight
-    if(day>0.35){ m.hp-=dt*70; if(m.hp<=0){ killMob(i); continue; } }
-    const dx=P.x-m.x, dz=P.z-m.z, d=Math.hypot(dx,dz);
-    if(d>62){ killMob(i); continue; }
-    const fd=Math.hypot(m.x-FIRE.x-0.5,m.z-FIRE.z-0.5), fr=fireRadius();
-    let tx=dx/(d||1), tz=dz/(d||1);
-    if(fd<fr){ tx=(m.x-FIRE.x)/(fd||1); tz=(m.z-FIRE.z)/(fd||1); } // recoil from firelight
-    const sp=fd<fr?4.4:2.6;
-    m.vx=tx*sp; m.vz=tz*sp; m.vy+=G*dt;
-    moveBody(m,0.72,1.6,dt);
-    // never let one occupy the player's own space (it would black out the camera)
-    const hd=Math.hypot(m.x-P.x,m.z-P.z);
-    if(hd<1.35){ const nx=(m.x-P.x)/(hd||1), nz=(m.z-P.z)/(hd||1);
-      m.x=P.x+nx*1.35; m.z=P.z+nz*1.35; }
-    m.step+=dt*6;
-    m.mesh.position.set(m.x,m.y+Math.abs(Math.sin(m.step))*0.06,m.z);
-    m.mesh.rotation.y=Math.atan2(m.x-P.x,m.z-P.z);   // face the player, eyes forward
-    m.hitCd-=dt;
-    if(d<1.6&&Math.abs(m.y-P.y)<1.6&&m.hitCd<=0){ m.hitCd=1.0; hurt(9+S.night*0.4,"husk"); }
-  }
-}
 
 /* ============================ audio ============================ */
 let AC=null, soundOn=true;
@@ -533,18 +482,18 @@ const SFX={
   dig:()=>beep(150+Math.random()*40,0.07,"square",0.045),
   bust:()=>beep(230,0.13,"square",0.06,110),
   place:()=>beep(320,0.08,"triangle",0.05),
-  hit:()=>beep(180,0.1,"sawtooth",0.07,90),
   hurt:()=>beep(300,0.22,"sawtooth",0.09,80),
   eat:()=>beep(520,0.11,"triangle",0.06,660),
   fire:()=>beep(180,0.3,"triangle",0.07,420),
-  dusk:()=>{ beep(140,0.9,"sine",0.08,70); setTimeout(()=>beep(105,1.1,"sine",0.07,60),260); },
-  dawn:()=>{ beep(440,0.2,"triangle",0.06,660); setTimeout(()=>beep(660,0.3,"triangle",0.05,880),160); }
+  dusk:()=>{ beep(140,0.9,"sine",0.07,70); setTimeout(()=>beep(105,1.1,"sine",0.06,60),260); },
+  dawn:()=>{ beep(440,0.2,"triangle",0.06,660); setTimeout(()=>beep(660,0.3,"triangle",0.05,880),160); },
+  rain:()=>{ beep(260,0.7,"sine",0.05,120); }
 };
 
 /* ============================ HUD ============================ */
 const $=s=>document.querySelector(s);
 const hud=$("#hud"), hotbar=$("#hotbar"), toasts=$("#toasts");
-const bars={hp:$("#hpBar"),fd:$("#fdBar"),fr:$("#frBar")};
+const bars={hp:$("#hpBar"),fr:$("#frBar")};
 Object.values(bars).forEach(b=>{ for(let i=0;i<10;i++) b.appendChild(Object.assign(document.createElement("div"),{className:"seg"})); });
 function setBar(b,v){ const on=Math.round(v/10); [...b.children].forEach((s,i)=>s.classList.toggle("on",i<on)); }
 SLOTS.forEach((k,i)=>{
@@ -571,21 +520,7 @@ function give(k,n){ INV[k]=(INV[k]|0)+n; drawHotbar(); }
 /* ---- actions ---- */
 let mining=null, holdMine=false;
 function tryMine(dt){
-  if(S.swingCd>0) return;
-  // melee first
-  const r=raycast(4.2);
-  for(let i=0;i<mobs.length;i++){
-    const m=mobs[i];
-    const dx=m.x-P.x, dy=(m.y+0.8)-(P.y+EYE), dz=m.z-P.z;
-    const d=Math.hypot(dx,dy,dz); if(d>3.8) continue;
-    const dot=(dx*r.dir[0]+dy*r.dir[1]+dz*r.dir[2])/(d||1);
-    if(dot>0.72){   // forgiving cone: thumb-aimed, not mouse-aimed
-      S.swingCd=0.42; m.hp-=38; SFX.hit();
-      m.x-=r.dir[0]*0.5; m.z-=r.dir[2]*0.5; m.vy=4;
-      if(m.hp<=0){ killMob(i); toast("HUSK DOWN"); }
-      return;
-    }
-  }
+  const r=raycast(5.2);
   if(!r.hit||r.dist>5.2){ mining=null; return; }
   const d=DEF[r.b];
   if(d.hard>90){ mining=null; $("#target").textContent="CAMPFIRE — CANNOT BREAK"; return; }
@@ -620,8 +555,8 @@ function tryPlace(){
 }
 function eat(){
   if((INV[99]|0)<=0){ toast("NO APPLES"); return; }
-  if(S.food>=99){ toast("NOT HUNGRY"); return; }
-  INV[99]--; S.food=Math.min(100,S.food+26); S.hp=Math.min(100,S.hp+6);
+  if(S.hp>=100){ toast("FULL HEALTH"); return; }
+  INV[99]--; S.hp=Math.min(100,S.hp+24);
   drawHotbar(); SFX.eat(); toast("ATE AN APPLE");
 }
 function feed(){
@@ -744,6 +679,42 @@ const embers=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.1,0.52),
   camp.add(flame); camp.add(flame2);
 })();
 
+/* ============================ weather ============================ */
+// Rain is the reason to build: it drinks the fire twice as fast unless you roof it.
+const WEATHER={rain:false,level:0,t:70+Math.random()*90};
+const rainGeo=new THREE.BufferGeometry();
+(function(){ const n=700, p=new Float32Array(n*3);
+  for(let i=0;i<n;i++){ p[i*3]=(Math.random()-0.5)*44; p[i*3+1]=Math.random()*26; p[i*3+2]=(Math.random()-0.5)*44; }
+  rainGeo.setAttribute("position",new THREE.BufferAttribute(p,3)); })();
+const rain=new THREE.Points(rainGeo,new THREE.PointsMaterial({color:0x9FC0DA,size:0.14,transparent:true,opacity:0}));
+rain.visible=false; scene.add(rain);
+
+function fireSheltered(){
+  for(let y=FIRE.y+1;y<Math.min(WY,FIRE.y+9);y++) if(isOpaque(get(FIRE.x,y,FIRE.z))) return true;
+  return false;
+}
+function updateWeather(dt){
+  WEATHER.t-=dt;
+  if(WEATHER.t<=0){
+    WEATHER.rain=!WEATHER.rain;
+    WEATHER.t=WEATHER.rain ? 34+Math.random()*36 : 95+Math.random()*95;
+    if(WEATHER.rain){ SFX.rain(); toast(fireSheltered()?"RAIN — THE ROOF HOLDS":"RAIN — THE FIRE DRINKS IT"); }
+    else toast("THE RAIN PASSES");
+  }
+  const want=WEATHER.rain?1:0;
+  WEATHER.level+=(want-WEATHER.level)*Math.min(1,dt*0.7);
+  rain.visible=WEATHER.level>0.02;
+  if(!rain.visible) return;
+  rain.material.opacity=WEATHER.level*0.72;
+  const pos=rainGeo.attributes.position, a=pos.array;
+  for(let i=0;i<a.length;i+=3){
+    a[i+1]-=dt*22; a[i]-=dt*3.5;                       // fall, with a slant of wind
+    if(a[i+1]<-4){ a[i+1]=24+Math.random()*3; a[i]=(Math.random()-0.5)*44; a[i+2]=(Math.random()-0.5)*44; }
+  }
+  pos.needsUpdate=true;
+  rain.position.set(P.x,P.y,P.z);
+}
+
 /* ============================ game flow ============================ */
 const BESTKEY="emberfall.best";
 function best(){ try{ return +localStorage.getItem(BESTKEY)||0; }catch(_){ return 0; } }
@@ -754,18 +725,17 @@ function showBest(){
 }
 showBest();
 
-let wasNight=false, spawnT=0, lightScanT=0;
+let wasNight=false, lightScanT=0;
 function startGame(){
   SEED=(Math.random()*1e9)|0;
   generate(); placeCamp();
   for(let i=0;i<chunks.length;i++) chunks[i].dirty=true;
   meshDirty(999);
-  for(let i=mobs.length-1;i>=0;i--) killMob(i);
   P.x=FIRE.x+3.5; P.z=FIRE.z+3.5; P.y=FIRE.y+0.05; P.vx=P.vy=P.vz=0; P.yaw=Math.PI*0.25; P.pitch=-0.04;
-  S.hp=100; S.food=100; S.fuel=70; S.night=0; S.survived=0; S.t=CYCLE*DAYSTART; S.alive=true; S.hurtCd=0; S.swingCd=0;
+  S.hp=100; S.fuel=70; S.night=0; S.survived=0; S.t=CYCLE*DAYSTART; S.alive=true; S.hurtCd=0;
   Object.keys(INV).forEach(k=>INV[k]=0);
   INV[B.LOG]=6; INV[B.PLANK]=0; INV[B.STONE]=0; INV[99]=2;
-  sel=0; wasNight=false; spawnT=0; drawHotbar();
+  sel=0; wasNight=false; WEATHER.rain=false; WEATHER.level=0; WEATHER.t=80+Math.random()*80; drawHotbar();
   $("#title").classList.add("gone"); $("#over").classList.add("gone");
   $("#craft").classList.remove("on"); hud.classList.add("live");
   toast("FIND WOOD BEFORE DARK");
@@ -775,10 +745,8 @@ function die(src){
   pad.classList.remove("on"); hud.classList.remove("live"); $("#craft").classList.remove("on");
   setBest(S.survived); showBest();
   $("#overN").textContent=S.survived;
-  $("#overMsg").textContent = src==="cold"
-    ? "The fire burned down to ash and the cold took you before sunrise."
-    : src==="starve" ? "You ran out of food with nothing left to forage."
-    : "A husk caught you in the dark. Keep the fire fed and it can't come close.";
+  $("#overMsg").textContent =
+    "The fire burned down to ash and the cold took you before sunrise. Wood is time \u2014 cut more of it than you think you need.";
   $("#over").classList.remove("gone");
 }
 $("#start").addEventListener("click",()=>{ if(!AC){ try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(_){} } startGame(); });
@@ -797,7 +765,8 @@ addEventListener("resize",resize); addEventListener("orientationchange",()=>setT
 resize();
 
 /* ============================ colors for sky ============================ */
-const C_NIGHT=new THREE.Color(0x0E1526), C_DUSK=new THREE.Color(0xB2521F), C_DAY=new THREE.Color(0x74A9DC);
+const C_NIGHT=new THREE.Color(0x0E1526), C_DUSK=new THREE.Color(0xB2521F), C_DAY=new THREE.Color(0x74A9DC),
+      C_STORM=new THREE.Color(0x4A5560);
 const skyCol=new THREE.Color(); const fogCol=new THREE.Color();
 
 /* ============================ main loop ============================ */
@@ -822,13 +791,14 @@ function frame(now){
 function paintSky(){
   const lf=lightFrac();
   const dusk=Math.max(0,1-Math.abs(lf-0.22)/0.22);
-  skyCol.copy(C_NIGHT).lerp(C_DAY,Math.pow(lf,0.75)).lerp(C_DUSK,dusk*0.55);
+  skyCol.copy(C_NIGHT).lerp(C_DAY,Math.pow(lf,0.75)).lerp(C_DUSK,dusk*0.55).lerp(C_STORM,WEATHER.level*0.7);
   sky.material.color.copy(skyCol);
   fogCol.copy(skyCol);
   scene.fog.color.copy(fogCol); renderer.setClearColor(fogCol,1);
   scene.fog.near=16+lf*8; scene.fog.far=34+lf*30;
-  hemi.intensity=0.17+lf*0.75; hemi.color.setHex(lf>0.3?0xBFD6FF:0x6E7FA8);
-  sun.intensity=lf*0.95;
+  const wet=WEATHER.level;
+  hemi.intensity=(0.17+lf*0.75)*(1-wet*0.35); hemi.color.setHex(lf>0.3?0xBFD6FF:0x6E7FA8);
+  sun.intensity=lf*0.95*(1-wet*0.6);
   const ang=S.t/CYCLE*Math.PI*2-Math.PI/2;
   const sx=Math.cos(ang)*90, sy=Math.sin(ang)*90;
   sun.position.set(P.x+sx,P.y+sy+8,P.z+30);
@@ -844,13 +814,14 @@ function paintSky(){
 }
 function step(dt){
   S.t=(S.t+dt)%CYCLE;
-  S.hurtCd-=dt; S.swingCd-=dt;
+  S.hurtCd-=dt;
+  updateWeather(dt);
   const night=isNight();
 
   /* --- day/night transitions --- */
   if(night&&!wasNight){
     wasNight=true; S.night++; SFX.dusk();
-    toast("NIGHT "+S.night+" — THEY'RE COMING");
+    toast("NIGHT "+S.night+" — KEEP IT BURNING");
     $("#nightNum").innerHTML=S.night+'<small>SURVIVING NIGHT</small>';
   } else if(!night&&wasNight){
     wasNight=false; S.survived=S.night; SFX.dawn();
@@ -884,11 +855,8 @@ function step(dt){
   camera.rotation.set(P.pitch,P.yaw,0);
 
   /* --- survival --- */
-  S.food=Math.max(0,S.food-dt*0.48);
-  if(S.food<=0) { if(S.hurtCd<=0) hurt(2,"starve"); }
-  else if(S.food>65&&S.hp<100) S.hp=Math.min(100,S.hp+dt*1.6);
-
-  const drain=night?1.45:0.5;
+  const sheltered=fireSheltered();
+  const drain=(night?1.45:0.5)*(WEATHER.rain&&!sheltered?2.1:1);
   S.fuel=Math.max(0,S.fuel-dt*drain);
   const fdist=Math.hypot(P.x-FIRE.x-0.5,P.z-FIRE.z-0.5);
   const nearFire=fdist<4.5;
@@ -898,7 +866,7 @@ function step(dt){
     $("#cold").classList.add("on");
     if(S.hurtCd<=0) hurt(3,"cold");
   } else $("#cold").classList.remove("on");
-  if(night&&nearFire&&S.fuel>0&&S.hp<100) S.hp=Math.min(100,S.hp+dt*1.2);
+  if(nearFire&&S.fuel>0&&S.hp<100) S.hp=Math.min(100,S.hp+dt*2.2);   // warming up by the fire
 
   /* --- fire visuals --- */
   const fr=fireRadius();
@@ -932,15 +900,6 @@ function step(dt){
     });
   }
 
-  /* --- mobs --- */
-  if(night){
-    spawnT-=dt;
-    const cap=Math.min(16,4+S.night*1.2)|0;
-    const rate=Math.max(0.8,3.4-S.night*0.16)*(S.fuel<=0?0.5:1);
-    if(spawnT<=0&&mobs.length<cap){ spawnT=rate; spawnMob(); }
-  }
-  updateMobs(dt);
-
   /* --- mining --- */
   if(holdMine) tryMine(dt); else mining=null;
   const pw=$("#progWrap");
@@ -952,13 +911,15 @@ function step(dt){
   }
 
   /* --- hud --- */
-  setBar(bars.hp,S.hp); setBar(bars.fd,S.food); setBar(bars.fr,S.fuel);
+  setBar(bars.hp,S.hp); setBar(bars.fr,S.fuel);
   const lf=lightFrac();
   const ph = night?"NIGHT" : lf<0.45 ? (S.t/CYCLE<0.5?"DAWN":"DUSK") : "DAY";
-  $("#phase").innerHTML="<b>"+ph+"</b> · "+(mobs.length?mobs.length+" NEARBY":"CLEAR");
+  const mins=Math.floor((S.t/CYCLE)*1440);
+  const clock=String(Math.floor(mins/60)).padStart(2,"0")+":"+String(mins%60).padStart(2,"0");
+  $("#phase").innerHTML="<b>"+ph+"</b> · "+clock+(WEATHER.rain?' · <b style="color:var(--ember)">'+(sheltered?"RAIN · ROOFED":"RAIN")+"</b>":"");
 }
 requestAnimationFrame(frame);
 drawHotbar();
-window.EMBERFALL={S,P,INV,mobs,B,get,set,toast,spawnMob,startGame,CYCLE,lightFrac};
+window.EMBERFALL={S,P,INV,B,get,set,toast,startGame,CYCLE,lightFrac,WEATHER,fireRadius,fireSheltered,FIRE};
 })();
 </script>
